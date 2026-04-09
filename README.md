@@ -1,37 +1,102 @@
 # 🐱 MeowScript
 
-MeowScript is a **fun and simple** programming language with cat-themed syntax! This is an interpreter for MeowScript, built using JavaScript.
+A fun, cat-themed programming language with a live web playground. Write code using `meow()`, `purr()`, `catnap()`, and more!
 
-## 🎉 Features
-- 📝 **Variable assignments** (`x = 5`)
-- 📢 **Printing output** (`meow("Hello, World!")`)
-- 🔄 **Loops** (`while (condition) { ... }`)
-- 🤔 **Conditionals** (`if (condition) { ... }`)
-- ⏳ **Delays** (`catnap(seconds)`)
-- 🐾 **Error handling** (`try { ... } scratch { ... }`)
-- 🐱 **Cat-themed syntax!**
+**[Try it live →](https://meowscript.harshitt13.in/)**
 
 ---
 
-## 🚀 Getting Started
-### 1️⃣ Clone the Repository
-```sh
-git clone https://github.com/yourusername/MeowScript.git
-cd MeowScript
-```
+## ✨ Features
 
-### 2️⃣ Install Dependencies
-```sh
+- 📢 **Print** — `meow("Hello!")` to display output
+- 📦 **Variables** — `x = 42` with full arithmetic support
+- 🔀 **Conditionals** — `if (x > 10) { ... }`
+- 🔄 **Loops** — `while (x < 50) { ... }`
+- 😴 **Delays** — `catnap(2)` pauses execution
+- 😸 **Purring** — `purr()` because every cat should purr
+- 🛡️ **Error handling** — `try { ... } scratch { ... }`
+- 💬 **Comments** — `~ purr purr this is a comment`
+
+---
+
+## 🚀 Quick Start
+
+### Try it online
+
+Head to the [live playground](https://meowscript.harshitt13.in/) and start coding — no setup needed.
+
+### Run locally
+
+```bash
+# Clone the repo
+git clone https://github.com/harshitt13/meowscript.git
+cd meowscript
+
+# Start the frontend
+cd Frontend
 npm install
+npm run dev
+
+# In another terminal — start the backend
+cd Backend
+npm install
+node server.js
 ```
 
-### 3️⃣ Run the Interpreter
-```js
-const MeowScriptInterpreter = require("./interpreter.js");
+Frontend runs at `http://localhost:5173`, backend at `http://localhost:3001`.
 
-const interpreter = new MeowScriptInterpreter();
-const code = `
-~ purr purr This is a comment
+---
+
+## 📖 Language Reference
+
+### Comments
+```
+~ purr purr this is a comment
+```
+
+### Variables & Math
+```
+x = 10
+y = 25
+sum = x + y
+meow("Total: " + sum)
+```
+
+### Conditionals
+```
+if (x > 10) {
+  meow("Big number!")
+}
+```
+
+### Loops
+```
+i = 0
+while (i < 5) {
+  meow("Meow #" + i)
+  i = i + 1
+}
+```
+
+### Delays
+```
+meow("Getting sleepy...")
+catnap(2)
+meow("Awake!")
+```
+
+### Error Handling
+```
+try {
+  meow(oops)
+} scratch {
+  meow("Caught an error! 😼")
+}
+```
+
+### Full Example
+```
+~ purr purr Welcome to MeowScript!
 x = 5
 y = 10
 z = x + y
@@ -47,17 +112,9 @@ while (z < 20) {
   z = z + 2
   meow("z is now: " + z)
 }
-
-try {
-  meow(undefinedVar)  // This should throw an error
-} scratch {
-  meow("Caught an error! 😼")
-}`;
-
-interpreter.execute(code).then(output => console.log(output));
 ```
 
-### 🎯 Expected Output
+**Output:**
 ```
 The sum is: 15
 😺 15 is greater than 10!
@@ -65,60 +122,70 @@ The sum is: 15
 z is now: 17
 z is now: 19
 z is now: 21
-z is now: 23
-Error: undefinedVar is not defined
-Caught an error! 😼
 ```
 
 ---
 
-## 🎨 MeowScript Syntax
-### 🐾 Print Statements
-```meowscript
-meow("Hello, MeowScript!")
+## 🏗️ Project Structure
+
+```
+meowscript/
+├── Backend/
+│   ├── interpreter.js    # MeowScript interpreter (safe expression parser)
+│   ├── server.js         # Express API server
+│   ├── vercel.json       # Vercel deployment config
+│   └── package.json
+├── Frontend/
+│   ├── src/
+│   │   ├── App.jsx              # Main playground UI
+│   │   ├── components/
+│   │   │   └── Documentation.jsx  # Language reference cards
+│   │   ├── styles.css           # App styles
+│   │   ├── index.css            # Global styles & design tokens
+│   │   └── main.jsx             # Entry point
+│   ├── public/                  # Static assets
+│   ├── index.html
+│   └── package.json
+└── README.md
 ```
 
-### 🐾 Variables
-```meowscript
-x = 42
-y = x + 8
-```
+---
 
-### 🐾 Conditional Statements
-```meowscript
-if (x > 40) {
-  meow("x is big!")
-}
-```
+## 🛡️ Security
 
-### 🐾 Loops
-```meowscript
-while (x < 50) {
-  x = x + 1
-  meow("x is now: " + x)
-}
-```
+The interpreter uses a custom recursive descent parser for evaluating expressions — no `eval()` or `Function()` calls. User-submitted code runs in a sandboxed context with:
 
-### 🐾 Error Handling
-```meowscript
-try {
-  meow(undefinedVar)
-} scratch {
-  meow("Caught an error! 😼")
-}
-```
+- **Iteration limit** — max 10,000 iterations per execution
+- **Execution timeout** — 5 second hard limit
+- **Input validation** — max 5,000 characters
+- **Rate limiting** — 15 requests per minute per IP
+
+---
+
+## 🚢 Deployment
+
+Both frontend and backend are deployed on [Vercel](https://vercel.com):
+
+- **Frontend** — auto-deploys from `Frontend/` directory
+- **Backend** — auto-deploys from `Backend/` directory as a serverless function
+
+To deploy your own:
+1. Fork this repo
+2. Import each directory as a separate Vercel project
+3. Set the backend URL in the frontend via the `VITE_API_URL` environment variable
 
 ---
 
 ## 📜 License
-This project is licensed under the **MIT License**.
+
+[MIT](LICENSE)
 
 ---
 
-## 📬 Contributing
-Pull requests and suggestions are welcome! If you find any **bugs** or have **ideas**, feel free to open an issue. 🐾
+## 🤝 Contributing
+
+PRs and issues are welcome! Whether it's a bug fix, new language feature, or UI improvement — feel free to contribute. 🐾
 
 ---
 
-## ⭐ Show Some Love!
-If you like MeowScript, give it a **star** ⭐ on GitHub! 😺
+**If you like MeowScript, give it a ⭐ on GitHub!**
