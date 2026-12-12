@@ -1,249 +1,189 @@
 const MAX_ITERATIONS = 10000;
 const MAX_EXECUTION_TIME_MS = 5000;
 const MAX_CATNAP_SECONDS = 3;
+const MAX_STRING_LENGTH = 16 * 1024;
+const MAX_CONCATENATED_LENGTH = 1024 * 1024;
+const MAX_OUTPUT_BYTES = 64 * 1024;
+
+class ExecutionLimitError extends Error {}
 
 class MeowScriptInterpreter {
-  constructor() {
-    this.variables = {};
-    this.output = [];
-    this.iterationCount = 0;
-    this.startTime = null;
-  }
-
   async execute(code) {
-    this.variables = {};
+    this.variables = Object.create(null);
     this.output = [];
+    this.outputBytes = 0;
+    this.concatenatedLength = 0;
     this.iterationCount = 0;
-    this.startTime = Date.now();
+    this.deadline = performance.now() + MAX_EXECUTION_TIME_MS;
 
-    const lines = code.split('\n').map(line => line.trim()).filter(line => line);
-    let i = 0;
-
-    while (i < lines.length) {
-      this.checkLimits();
-      i = await this.runLine(lines, i);
+    const lines = code.split('\n').map(line => line.trim()).filter(Boolean);
+    let program;
+    try {
+      program = this.parseBlock(lines, 0).statements;
+    } catch (error) {
+      return 'Error: ' + error.message;
     }
 
+    await this.runBlock(program);
     return this.output.join('\n');
   }
 
   checkLimits() {
     this.iterationCount++;
     if (this.iterationCount > MAX_ITERATIONS) {
-      throw new Error('Execution limit exceeded (too many iterations). Possible infinite loop.');
+      throw new ExecutionLimitError('Execution limit exceeded (too many iterations). Possible infinite loop.');
     }
-    if (Date.now() - this.startTime > MAX_EXECUTION_TIME_MS) {
-      throw new Error('Execution timeout (5 seconds). Your program took too long.');
+    this.checkDeadline();
+  }
+
+  checkDeadline() {
+    if (performance.now() >= this.deadline) {
+      throw new ExecutionLimitError('Execution timeout (5 seconds). Your program took too long.');
     }
   }
 
-  async runLine(lines, index) {
-    const line = lines[index];
-
-    if (!line || line.startsWith('~ purr purr') || line === '}') {
-      return index + 1;
+  appendOutput(text) {
+    this.outputBytes += Buffer.byteLength(text) + (this.output.length ? 1 : 0);
+    if (this.outputBytes > MAX_OUTPUT_BYTES) {
+      throw new ExecutionLimitError('Output exceeds the 64 KiB limit.');
     }
+    this.output.push(text);
+  }
 
-    try {
-      if (line.startsWith('meow(')) {
-        const match = line.match(/^meow\((.*)\)\s*$/);
-        if (match) {
-          const result = this.safeEvaluate(match[1]);
-          this.output.push(String(result));
-        } else {
-          throw new Error(`Invalid meow syntax: ${line}`);
+  concatenate(left, right) {
+    const length = left.length + right.length;
+    this.concatenatedLength += length;
+    if (length > MAX_STRING_LENGTH || this.concatenatedLength > MAX_CONCATENATED_LENGTH) {
+      throw new ExecutionLimitError('String length or concatenation budget exceeded.');
+    }
+    return left + right;
+  }
+
+  parseBlock(lines, start, openingLine) {
+    const statements = [];
+    let index = start;
+
+    while (index < lines.length) {
+      const line = lines[index++];
+      if (line.startsWith('~ purr purr')) continue;
+      if (line === '}' || /^}\s*scratch\s*{$/.test(line)) {
+        if (openingLine) return { statements, index, closingLine: line };
+        throw new SyntaxError('Unexpected block terminator: ' + line);
+      }
+
+      const condition = line.match(/^(if|while)\s*\((.*)\)\s*({)?$/);
+      const tryHeader = line.match(/^try\s*({)?$/);
+      if (!condition && !tryHeader) {
+        statements.push({ type: 'command', line });
+        continue;
+      }
+
+      const hasOpeningBrace = condition ? condition[3] : tryHeader[1];
+      if (!hasOpeningBrace && lines[index++] !== '{') {
+        throw new SyntaxError('Missing opening brace for: ' + line);
+      }
+
+      const body = this.parseBlock(lines, index, line);
+      index = body.index;
+      if (condition) {
+        if (body.closingLine !== '}') {
+          throw new SyntaxError('Unexpected scratch block after: ' + line);
+        }
+        statements.push({ type: condition[1], condition: condition[2], body: body.statements });
+        continue;
+      }
+
+      if (body.closingLine === '}') {
+        const scratchHeader = lines[index++];
+        if (scratchHeader === 'scratch') {
+          if (lines[index++] !== '{') throw new SyntaxError('Missing opening brace for scratch');
+        } else if (!/^scratch\s*{$/.test(scratchHeader ?? '')) {
+          throw new SyntaxError('Missing scratch block after try');
         }
       }
-      else if (line.startsWith('purr()')) {
-        this.output.push('😸 Purring...');
-      }
-      else if (line.startsWith('catnap(')) {
-        const timeMatch = line.match(/^catnap\((\d+)\)\s*$/);
-        if (timeMatch) {
-          const seconds = Math.min(parseInt(timeMatch[1]), MAX_CATNAP_SECONDS);
-          await new Promise(resolve => setTimeout(resolve, seconds * 1000));
-          this.output.push(`😴 Napped for ${seconds} second(s)...`);
-        } else {
-          throw new Error(`Invalid catnap syntax: ${line}`);
-        }
-      }
-      else if (line.startsWith('if')) {
-        return await this.handleIfBlock(lines, index);
-      }
-      else if (line.startsWith('while')) {
-        return await this.handleWhileLoop(lines, index);
-      }
-      else if (line.startsWith('try')) {
-        return await this.handleTryCatch(lines, index);
-      }
-      else if (line.includes('=') && !line.includes('==') && !line.includes('!=') && !line.includes('>=') && !line.includes('<=')) {
-        const eqIndex = line.indexOf('=');
-        const key = line.substring(0, eqIndex).trim();
-        const value = line.substring(eqIndex + 1).trim();
 
-        if (!/^[a-zA-Z_]\w*$/.test(key)) {
-          throw new Error(`Invalid variable name: ${key}`);
-        }
-
-        this.variables[key] = this.safeEvaluate(value);
+      const handler = this.parseBlock(lines, index, 'scratch');
+      if (handler.closingLine !== '}') {
+        throw new SyntaxError('Unexpected scratch block after scratch');
       }
-      else {
-        throw new Error(`Unknown command: ${line}`);
-      }
-    } catch (error) {
-      this.output.push(`Error: ${error.message}`);
+      index = handler.index;
+      statements.push({ type: 'try', body: body.statements, handler: handler.statements });
     }
 
-    return index + 1;
+    if (openingLine) throw new SyntaxError('Missing closing brace for: ' + openingLine);
+    return { statements };
   }
 
-  findBlockEnd(lines, index) {
-    let depth = 0;
-    for (let i = index; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (line.includes('{')) depth++;
-      if (line.includes('}')) {
-        depth--;
-        if (depth === 0) return i;
-      }
-    }
-    return lines.length - 1;
-  }
-
-  extractBlock(lines, startIndex) {
-    const endIndex = this.findBlockEnd(lines, startIndex);
-    const block = [];
-    for (let i = startIndex + 1; i < endIndex; i++) {
-      const line = lines[i].trim();
-      if (line && line !== '{' && line !== '}') {
-        block.push(line);
-      }
-    }
-    return { block, endIndex };
-  }
-
-  async handleIfBlock(lines, index) {
-    const conditionMatch = lines[index].match(/^if\s*\((.*)\)\s*\{?\s*$/);
-    if (!conditionMatch) {
-      this.output.push(`Error: Invalid if syntax: ${lines[index]}`);
-      return index + 1;
-    }
-
-    const { block, endIndex } = this.extractBlock(lines, index);
-    const conditionResult = this.safeEvaluate(conditionMatch[1]);
-
-    if (conditionResult) {
-      for (const cmd of block) {
-        this.checkLimits();
-        await this.runLine([cmd], 0);
-      }
-    }
-
-    return endIndex + 1;
-  }
-
-  async handleWhileLoop(lines, index) {
-    const conditionMatch = lines[index].match(/^while\s*\((.*)\)\s*\{?\s*$/);
-    if (!conditionMatch) {
-      this.output.push(`Error: Invalid while syntax: ${lines[index]}`);
-      return index + 1;
-    }
-
-    const { block, endIndex } = this.extractBlock(lines, index);
-
-    while (this.safeEvaluate(conditionMatch[1])) {
+  async runBlock(statements, strict = false) {
+    for (const statement of statements) {
       this.checkLimits();
-      for (const cmd of block) {
-        this.checkLimits();
-        await this.runLine([cmd], 0);
+      try {
+        await this.runStatement(statement, strict);
+      } catch (error) {
+        if (strict || error instanceof ExecutionLimitError) throw error;
+        this.appendOutput('Error: ' + error.message);
       }
     }
-
-    return endIndex + 1;
   }
 
-  async handleTryCatch(lines, index) {
-    const tryBlock = [];
-    const catchBlock = [];
-    let phase = 'try';
-    let depth = 0;
-    let finalEnd = index;
-
-    for (let i = index; i < lines.length; i++) {
-      const line = lines[i].trim();
-      finalEnd = i;
-
-      for (const ch of line) {
-        if (ch === '{') depth++;
-        if (ch === '}') depth--;
-      }
-
-      if (line.includes('scratch')) {
-        phase = 'scratch';
-        continue;
-      }
-
-      if (line.startsWith('try') || line === '{' || line === '}') {
-        if (depth <= 0 && i > index) break;
-        continue;
-      }
-
-      if (phase === 'try') {
-        tryBlock.push(line);
-      } else {
-        catchBlock.push(line);
-      }
-
-      if (depth <= 0 && i > index) break;
+  async runStatement(statement, strict) {
+    switch (statement.type) {
+      case 'if':
+        if (this.safeEvaluate(statement.condition)) await this.runBlock(statement.body, strict);
+        break;
+      case 'while':
+        while (this.safeEvaluate(statement.condition)) {
+          this.checkLimits();
+          await this.runBlock(statement.body, strict);
+        }
+        break;
+      case 'try':
+        try {
+          await this.runBlock(statement.body, true);
+        } catch (error) {
+          if (error instanceof ExecutionLimitError) throw error;
+          await this.runBlock(statement.handler, strict);
+        }
+        break;
+      case 'command':
+        await this.runCommand(statement.line);
+        break;
     }
-
-    try {
-      for (const cmd of tryBlock) {
-        this.checkLimits();
-        await this.runLineStrict([cmd], 0);
-      }
-    } catch (e) {
-      for (const cmd of catchBlock) {
-        this.checkLimits();
-        await this.runLine([cmd], 0);
-      }
-    }
-
-    return finalEnd + 1;
   }
 
-  async runLineStrict(lines, index) {
-    const line = lines[index];
-
-    if (!line || line.startsWith('~ purr purr') || line === '}') {
-      return index + 1;
+  async runCommand(line) {
+    const print = line.match(/^meow\((.*)\)$/);
+    if (print) {
+      this.appendOutput(String(this.safeEvaluate(print[1])));
+      return;
     }
 
-    if (line.startsWith('meow(')) {
-      const match = line.match(/^meow\((.*)\)\s*$/);
-      if (match) {
-        const result = this.safeEvaluate(match[1]);
-        this.output.push(String(result));
-      } else {
-        throw new Error(`Invalid meow syntax: ${line}`);
-      }
-    } else if (line.startsWith('purr()')) {
-      this.output.push('😸 Purring...');
-    } else if (line.includes('=') && !line.includes('==') && !line.includes('!=') && !line.includes('>=') && !line.includes('<=')) {
-      const eqIndex = line.indexOf('=');
-      const key = line.substring(0, eqIndex).trim();
-      const value = line.substring(eqIndex + 1).trim();
-
-      if (!/^[a-zA-Z_]\w*$/.test(key)) {
-        throw new Error(`Invalid variable name: ${key}`);
-      }
-
-      this.variables[key] = this.safeEvaluate(value);
-    } else {
-      throw new Error(`Unknown command: ${line}`);
+    if (line.startsWith('purr()')) {
+      this.appendOutput('😸 Purring...');
+      return;
     }
 
-    return index + 1;
+    const nap = line.match(/^catnap\((\d+)\)$/);
+    if (nap) {
+      const seconds = Math.min(Number(nap[1]), MAX_CATNAP_SECONDS);
+      if (seconds * 1000 >= this.deadline - performance.now()) {
+        throw new ExecutionLimitError('This catnap would exceed the 5 second execution limit.');
+      }
+      await new Promise(resolve => setTimeout(resolve, seconds * 1000));
+      this.checkDeadline();
+      this.appendOutput(`😴 Napped for ${seconds} second(s)...`);
+      return;
+    }
+
+    const assignment = line.match(/^([a-zA-Z_]\w*)\s*=(?!=)\s*(.*)$/);
+    if (assignment) {
+      this.variables[assignment[1]] = this.safeEvaluate(assignment[2]);
+      return;
+    }
+
+    if (line.startsWith('meow(')) throw new SyntaxError('Invalid meow syntax: ' + line);
+    if (line.startsWith('catnap(')) throw new SyntaxError('Invalid catnap syntax: ' + line);
+    throw new SyntaxError('Unknown command: ' + line);
   }
 
   tokenize(expr) {
@@ -417,7 +357,7 @@ class MeowScriptInterpreter {
         const right = parseMulDiv();
         if (op === '+') {
           if (typeof left === 'string' || typeof right === 'string') {
-            left = String(left) + String(right);
+            left = this.concatenate(String(left), String(right));
           } else {
             left = left + right;
           }
@@ -477,7 +417,7 @@ class MeowScriptInterpreter {
 
       if (token.type === 'identifier') {
         consume();
-        if (this.variables.hasOwnProperty(token.value)) {
+        if (Object.hasOwn(this.variables, token.value)) {
           return this.variables[token.value];
         }
         throw new Error(`${token.value} is not defined`);
@@ -500,3 +440,4 @@ class MeowScriptInterpreter {
 }
 
 module.exports = MeowScriptInterpreter;
+module.exports.ExecutionLimitError = ExecutionLimitError;

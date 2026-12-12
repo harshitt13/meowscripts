@@ -1,46 +1,14 @@
 const express = require("express");
 const cors = require("cors");
 const MeowScriptInterpreter = require("./interpreter");
+const rateLimit = require("./rate-limit");
 
 const app = express();
+const parseProgram = express.json({ limit: "10kb", inflate: false });
+const MAX_ACTIVE_RUNS = 16;
+let activeRuns = 0;
 
-// Allow all origins since this is a public API and has no cookies/user-auth
 app.use(cors());
-
-app.use(express.json({ limit: "10kb" }));
-
-const rateLimitMap = new Map();
-const RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_MAX = 15;
-
-function rateLimit(req, res, next) {
-  const ip = req.headers["x-forwarded-for"] || req.connection.remoteAddress || "unknown";
-  const now = Date.now();
-  const entry = rateLimitMap.get(ip);
-
-  if (!entry || now - entry.windowStart > RATE_LIMIT_WINDOW_MS) {
-    rateLimitMap.set(ip, { windowStart: now, count: 1 });
-    return next();
-  }
-
-  entry.count++;
-  if (entry.count > RATE_LIMIT_MAX) {
-    return res.status(429).json({
-      error: "🐱 Slow down! Too many requests. Try again in a minute.",
-    });
-  }
-
-  return next();
-}
-
-setInterval(() => {
-  const now = Date.now();
-  for (const [ip, entry] of rateLimitMap.entries()) {
-    if (now - entry.windowStart > RATE_LIMIT_WINDOW_MS * 2) {
-      rateLimitMap.delete(ip);
-    }
-  }
-}, RATE_LIMIT_WINDOW_MS);
 
 app.get("/", (req, res) => {
   res.json({
@@ -50,37 +18,45 @@ app.get("/", (req, res) => {
   });
 });
 
-app.post("/run", rateLimit, async (req, res) => {
+app.post("/run", rateLimit, parseProgram, async (req, res) => {
+  const { code } = req.body ?? {};
+  if (typeof code !== "string" || !code.trim()) {
+    return res.status(400).json({ error: "Missing or invalid 'code' field." });
+  }
+  if (code.length > 5000) {
+    return res.status(400).json({ error: "Code too long. Maximum 5000 characters allowed." });
+  }
+  if (activeRuns >= MAX_ACTIVE_RUNS) {
+    return res.status(503).json({ error: "The interpreter is busy. Try again shortly." });
+  }
+
+  activeRuns++;
   try {
-    const { code } = req.body;
-
-    if (!code || typeof code !== "string") {
-      return res.status(400).json({ error: "Missing or invalid 'code' field." });
-    }
-
-    if (code.length > 5000) {
-      return res.status(400).json({
-        error: "Code too long. Maximum 5000 characters allowed.",
-      });
-    }
-
     const interpreter = new MeowScriptInterpreter();
-
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("Execution timed out (5 seconds)")), 6000)
-    );
-
-    const executionPromise = interpreter.execute(code);
-    const output = await Promise.race([executionPromise, timeoutPromise]);
-
-    res.json({ output });
+    res.json({ output: await interpreter.execute(code) });
   } catch (error) {
-    res.status(500).json({ error: error.message || "Internal server error" });
+    if (error instanceof MeowScriptInterpreter.ExecutionLimitError) {
+      return res.status(422).json({ error: error.message });
+    }
+    return res.status(500).json({ error: "Internal server error" });
+  } finally {
+    activeRuns--;
   }
 });
 
-app.use((err, req, res, next) => {
-  res.status(500).json({ error: "Internal server error" });
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  switch (error.type) {
+    case "entity.parse.failed":
+      return res.status(400).json({ error: "Invalid JSON request body." });
+    case "entity.too.large":
+      return res.status(413).json({ error: "Request body too large." });
+    case "encoding.unsupported":
+    case "charset.unsupported":
+      return res.status(415).json({ error: "Unsupported request encoding." });
+    default:
+      return res.status(500).json({ error: "Internal server error" });
+  }
 });
 
 const PORT = process.env.PORT || 3001;
